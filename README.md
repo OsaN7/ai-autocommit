@@ -27,3 +27,4 @@ python autocommit.py --root ~/Projects --no-push   # commit only
 - AI-written conventional commit messages
 - Skips secrets and binary files (.env, .pem, images, etc.)
 - Dry-run mode
+- Works on macOS and Linux
