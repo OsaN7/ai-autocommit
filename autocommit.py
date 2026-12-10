@@ -1,26 +1,26 @@
 #!/usr/bin/env python3
-"""AI auto-committer: scans your repos, commits each changed file
-separately with an AI-written message, and pushes."""
+"""AI auto-committer (free, local): scans your repos, commits each changed
+file separately with an AI-written message from a local Ollama model,
+and pushes."""
 
 import argparse
+import json
 import subprocess
+import urllib.request
 from pathlib import Path
 
-import anthropic
-
-MODEL = "claude-sonnet-5-5"
+OLLAMA_URL = "http://localhost:11434/api/chat"
+MODEL = "llama3.2:3b"
 SKIP_NAMES = {".env", ".DS_Store"}
 SKIP_SUFFIXES = {".pem", ".key", ".p12", ".png", ".jpg", ".jpeg", ".gif", ".zip", ".pdf"}
-MAX_DIFF_CHARS = 6000
-
-client = anthropic.Anthropic()  # reads ANTHROPIC_API_KEY
+MAX_DIFF_CHARS = 4000
 
 
 def git(repo, *args):
     result = subprocess.run(
         ["git", *args], cwd=repo, capture_output=True, text=True
     )
-    return result.stdout.strip(), result.returncode, result.stderr.strip()
+    return result.stdout.rstrip("\n"), result.returncode, result.stderr.strip()
 
 
 def find_repos(root):
@@ -58,20 +58,26 @@ def get_diff(repo, status, path):
 
 
 def make_message(path, diff):
-    resp = client.messages.create(
-        model=MODEL,
-        max_tokens=100,
-        messages=[{
-            "role": "user",
-            "content": (
-                "Write a git commit message for this change. Use conventional "
-                "commits style (feat/fix/docs/refactor/chore), max 72 chars, "
-                "one line, no quotes, no explanation.\n\n"
-                f"File: {path}\n\nChange:\n{diff}"
-            ),
-        }],
+    prompt = (
+        "Write a git commit message for this change. Use conventional "
+        "commits style (feat/fix/docs/refactor/chore), max 72 characters, "
+        "ONE line only, no quotes, no explanation.\n\n"
+        f"File: {path}\n\nChange:\n{diff}"
     )
-    msg = resp.content[0].text.strip().splitlines()[0]
+    payload = json.dumps({
+        "model": MODEL,
+        "stream": False,
+        "options": {"temperature": 0.2, "num_predict": 60},
+        "messages": [{"role": "user", "content": prompt}],
+    }).encode()
+    req = urllib.request.Request(
+        OLLAMA_URL, data=payload, headers={"Content-Type": "application/json"}
+    )
+    with urllib.request.urlopen(req, timeout=120) as resp:
+        data = json.load(resp)
+    msg = data["message"]["content"].strip().splitlines()[0].strip("`\"' ")
+    if not msg:
+        raise ValueError("empty message")
     return msg[:72]
 
 
@@ -89,7 +95,7 @@ def process_repo(repo, dry_run, push):
         try:
             msg = make_message(path, diff)
         except Exception as e:
-            print(f"  ⚠️  AI failed for {path}: {e}")
+            print(f"  ⚠️  AI unavailable for {path} ({e}); using fallback")
             msg = f"chore: update {Path(path).name}"
         print(f"  ✓ {path} → {msg}")
         if not dry_run:
