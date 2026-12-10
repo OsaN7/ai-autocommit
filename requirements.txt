@@ -1,1 +1,1 @@
-anthropic
+# No external dependencies. Requires Ollama: https://ollama.com
